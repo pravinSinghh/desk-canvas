@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Edit3 } from 'lucide-react';
 import { useNoteStore } from '../store/useNoteStore';
 import { applyGridAndDocking } from '../utils/dragHelpers';
@@ -12,12 +12,23 @@ export const QuoteWidget: React.FC = () => {
     cycleQuote,
     settings,
     dragModeActive,
+    studioOpen,
     setGhostLine,
     setStudioOpen
   } = useNoteStore();
 
   const quoteRef = useRef<HTMLDivElement | null>(null);
   const pos = widgets.quote;
+
+  useEffect(() => {
+    if (!pos.visible || quotes.length <= 1 || studioOpen || dragModeActive) return;
+    const speed = Math.max(0.4, settings.flowingTextSpeed || 1.0);
+    const intervalMs = Math.round(24000 / speed);
+    const timer = setInterval(() => {
+      cycleQuote(1);
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [pos.visible, quotes.length, studioOpen, dragModeActive, settings.flowingTextSpeed, cycleQuote]);
 
   if (!pos.visible || quotes.length === 0) return null;
   const quote = quotes[activeQuoteIndex % quotes.length] || quotes[0];

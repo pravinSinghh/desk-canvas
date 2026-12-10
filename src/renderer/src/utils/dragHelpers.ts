@@ -7,8 +7,8 @@ export function applyGridAndDocking(
 ) {
   let x = rawX;
   let y = rawY;
-  const maxW = window.innerWidth - elemW - 12;
-  const maxH = window.innerHeight - elemH - 12;
+  const maxW = Math.max(24, window.innerWidth - elemW - 12);
+  const maxH = Math.max(24, window.innerHeight - elemH - 12);
 
   x = Math.max(12, Math.min(maxW, x));
   y = Math.max(12, Math.min(maxH, y));

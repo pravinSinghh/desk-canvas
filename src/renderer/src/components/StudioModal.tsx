@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutGrid,
   Monitor,
@@ -16,9 +16,11 @@ import {
   FolderOpen,
   Check,
   Sparkles,
-  Camera
+  Camera,
+  Power
 } from 'lucide-react';
 import { useNoteStore } from '../store/useNoteStore';
+import { StudioLivePreview } from './StudioLivePreview';
 import { StudioSidebar, StudioTab } from '../types';
 
 const SERIF_FONTS = [
@@ -48,6 +50,17 @@ const WALLPAPER_PRESETS = [
   { id: 'custom_url', name: 'Custom Web Shader', desc: 'Embed interactive web canvas URL' }
 ] as const;
 
+const PRESET_SWATCHES: Record<string, string> = {
+  twilight: 'linear-gradient(180deg,#8546d2 0%,#c86ee6 55%,#1b1c5a 100%)',
+  nebula: 'radial-gradient(circle at 30% 35%,#312075 0%,#0b1026 85%)',
+  aurora: 'linear-gradient(135deg,#060913 0%,#1f6f8b 50%,#5b2c8a 100%)',
+  matrix: 'linear-gradient(180deg,#03261b 0%,#02080a 100%)',
+  synthwave: 'linear-gradient(180deg,#1d083d 0%,#ff1e7a 58%,#090319 100%)',
+  zen: 'radial-gradient(circle,#1e3a8a 0%,#020617 85%)',
+  video: 'linear-gradient(135deg,#3b1d70 0%,#17133a 100%)',
+  custom_url: 'linear-gradient(135deg,#271f54 0%,#0f172a 100%)'
+};
+
 const ToggleSwitch: React.FC<{ checked: boolean; onChange: () => void }> = ({ checked, onChange }) => (
   <button
     type="button"
@@ -61,44 +74,6 @@ const ToggleSwitch: React.FC<{ checked: boolean; onChange: () => void }> = ({ ch
         checked ? 'left-[22px] bg-[#2f1f59]' : 'left-0.5 bg-white/85'
       }`}
     />
-  </button>
-);
-
-const MiniPreviewCard: React.FC<{
-  title: string;
-  subtitle: string;
-  preset: string;
-  onClick?: () => void;
-}> = ({ title, subtitle, preset, onClick }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className="w-full text-center group focus:outline-none"
-  >
-    <div
-      className="relative w-full h-[106px] rounded-xl overflow-hidden border border-white/25 shadow-lg group-hover:border-white/55 transition-all"
-      style={{
-        background:
-          preset === 'matrix'
-            ? 'linear-gradient(180deg, #041c14 0%, #02090c 100%)'
-            : preset === 'synthwave'
-            ? 'linear-gradient(180deg, #250b48 0%, #ff1e7a 58%, #090319 100%)'
-            : 'linear-gradient(180deg, #8b47d6 0%, #cc72e8 54%, #252673 76%, #0b0e2e 100%)'
-      }}
-    >
-      {/* Mini mountain silhouette */}
-      <svg viewBox="0 0 200 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
-        <path d="M0,72 L28,48 L56,56 L92,66 L140,42 L176,34 L200,48 L200,100 L0,100 Z" fill="#2a2470" opacity="0.85" />
-        <path d="M0,80 Q45,76 85,96 L115,96 Q155,74 200,80 L200,100 L0,100 Z" fill="#0b0e2e" />
-      </svg>
-      <div className="relative z-10 flex flex-col items-center justify-center h-full pb-2">
-        <div className="text-[20px] font-light leading-none text-white drop-shadow">12:06</div>
-        <div className="text-[7px] tracking-[0.22em] text-white/85 mt-1">THURSDAY</div>
-        <div className="text-[5px] text-white/65 mt-0.5">APRIL 20, 2023</div>
-      </div>
-    </div>
-    <div className="mt-2 text-[11px] font-semibold text-white">{title}</div>
-    <div className="text-[10px] text-white/60">{subtitle}</div>
   </button>
 );
 
@@ -124,6 +99,7 @@ export const StudioModal: React.FC = () => {
     widgets,
     toggleWidgetVisibility,
     resetWidgetLayout,
+    restoreFromBackup,
     runningWindows,
     refreshSystemItems
   } = useNoteStore();
@@ -133,6 +109,25 @@ export const StudioModal: React.FC = () => {
   const [newQuoteAuthor, setNewQuoteAuthor] = useState('');
   const [newQuoteCat, setNewQuoteCat] = useState('Daily Focus');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [diagnostics, setDiagnostics] = useState<any>(null);
+  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const dragSectionRef = useRef<HTMLDivElement | null>(null);
+  const perfSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (studioOpen && studioTab === 'system' && window.electronAPI?.getDiagnostics) {
+      window.electronAPI.getDiagnostics().then(d => setDiagnostics(d)).catch(() => {});
+    }
+  }, [studioOpen, studioTab]);
+
+  useEffect(() => {
+    if (!studioOpen) return;
+    if (studioSidebar === 'drag-physics') {
+      dragSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (studioSidebar === 'performance') {
+      perfSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [studioOpen, studioSidebar]);
 
   if (!studioOpen) return null;
 
@@ -263,8 +258,15 @@ export const StudioModal: React.FC = () => {
             WIDGET ENGINE · STUDIO v2.0
           </div>
 
-          <div className="w-14 text-right text-[10px] text-purple-200/80">
-            {statusMessage ? 'Saved' : ''}
+          <div className="flex items-center gap-2 justify-end">
+            {statusMessage && <span className="text-[10px] text-purple-200/80">Saved</span>}
+            <button
+              onClick={() => window.electronAPI?.closeApp()}
+              className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/10 hover:bg-rose-500/35 text-[10px] text-white/80 hover:text-white transition-colors"
+              title="Exit DeskCanvas"
+            >
+              <Power size={10} /> Exit
+            </button>
           </div>
         </div>
 
@@ -478,20 +480,43 @@ export const StudioModal: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Live Preview Quote */}
-                    <div
-                      style={{
-                        fontFamily: `"${settings.serifFont}", Georgia, serif`,
-                        fontWeight: settings.fontWeight
-                      }}
-                      className="text-[15px] text-white/95 pt-1"
-                    >
-                      'The only limit to our realization...'
+                    {/* Live Font Pairing Implementation Preview */}
+                    <div className="rounded-xl bg-black/25 border border-white/15 p-3 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="text-[9.5px] uppercase tracking-wider text-purple-200/75 mb-0.5">
+                          Live Pairing Preview ({Math.round(settings.textScale * 100)}% scale · {settings.fontWeight} weight)
+                        </div>
+                        <div
+                          style={{
+                            fontFamily: `"${settings.serifFont}", Georgia, serif`,
+                            fontWeight: settings.fontWeight,
+                            fontSize: `${Math.round(14 * settings.textScale)}px`
+                          }}
+                          className="text-white/95 truncate"
+                        >
+                          'The only limit to our realization...'
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          fontFamily: settings.activeFont || 'Inter',
+                          fontWeight: settings.fontWeight
+                        }}
+                        className="text-right shrink-0 border-l border-white/15 pl-3"
+                      >
+                        <div className="text-base leading-none text-white">12:06</div>
+                        <div className="text-[9px] tracking-widest text-white/65 mt-0.5">UI / NOTES</div>
+                      </div>
                     </div>
                   </div>
 
                   {/* Drag & Physics Behavior Card */}
-                  <div className="studio-card rounded-2xl p-4 flex flex-col gap-3">
+                  <div
+                    ref={dragSectionRef}
+                    className={`studio-card rounded-2xl p-4 flex flex-col gap-3 transition-all ${
+                      studioSidebar === 'drag-physics' ? 'ring-1 ring-white/50' : ''
+                    }`}
+                  >
                     <div className="text-[12.5px] font-semibold text-white">
                       Drag & Physics Behavior
                     </div>
@@ -553,7 +578,12 @@ export const StudioModal: React.FC = () => {
                   </div>
 
                   {/* Performance & Battery Optimization Card */}
-                  <div className="studio-card rounded-2xl p-4 flex flex-col gap-3">
+                  <div
+                    ref={perfSectionRef}
+                    className={`studio-card rounded-2xl p-4 flex flex-col gap-3 transition-all ${
+                      studioSidebar === 'performance' ? 'ring-1 ring-white/50' : ''
+                    }`}
+                  >
                     <div className="text-[12.5px] font-semibold text-white">
                       Performance & Battery Optimization
                     </div>
@@ -588,25 +618,39 @@ export const StudioModal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Right Column: Layout & Lock Screen Preview */}
-                <div className="w-[218px] shrink-0 studio-card rounded-2xl p-4 flex flex-col gap-4 h-fit">
-                  <div className="text-[12px] font-semibold text-white">
-                    Layout & Lock Screen Preview
+                {/* Right Column: Live Layout & Lock Screen Preview */}
+                <div className="w-[228px] shrink-0 studio-card rounded-2xl p-4 flex flex-col gap-3.5 h-fit">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[12px] font-semibold text-white">
+                      Live Layout Preview
+                    </div>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-white/15 text-purple-200">
+                      Real-time
+                    </span>
                   </div>
 
-                  <MiniPreviewCard
+                  <StudioLivePreview
+                    environment="home"
+                    compact
+                    showPhysicsGuides
                     title="Home Screen"
-                    subtitle="(Desktop Live)"
-                    preset={settings.wallpaperPreset}
+                    subtitle="(Desktop Live · Active Layout)"
                     onClick={() => updateSettings({ targetEnvironment: 'home' })}
                   />
 
-                  <MiniPreviewCard
+                  <StudioLivePreview
+                    environment="lock"
+                    compact
                     title="Windows Lock Screen"
-                    subtitle="(Pre-login Sync)"
-                    preset={settings.wallpaperPreset}
+                    subtitle="(Pre-login Sync · Click to Export)"
                     onClick={handleCaptureLockScreen}
                   />
+
+                  <div className="text-[10px] text-white/60 border-t border-white/10 pt-2 leading-snug">
+                    {settings.snapToGrid ? '• Grid dots = 16px Snap active' : '• Free-form drag active'}
+                    <br />
+                    {settings.ghostLineHover ? '• Dashed guides = Ghost-Line ON' : '• Ghost-Line guides OFF'}
+                  </div>
                 </div>
               </div>
             )}
@@ -627,6 +671,36 @@ export const StudioModal: React.FC = () => {
                   >
                     <Upload size={13} /> Import Custom Font
                   </button>
+                </div>
+
+                {/* Live Typography Implementation Preview */}
+                <div className="studio-card rounded-2xl p-3.5 flex items-center gap-4">
+                  <div className="w-[210px] shrink-0">
+                    <StudioLivePreview environment="home" compact />
+                  </div>
+                  <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="text-[10px] uppercase tracking-wider text-purple-200/80 font-semibold">
+                      Implementation Preview
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: `"${settings.serifFont}", Georgia, serif`,
+                        fontWeight: settings.fontWeight,
+                        fontSize: `${Math.round(16 * settings.textScale)}px`
+                      }}
+                      className="text-white leading-snug"
+                    >
+                      {(quotes[activeQuoteIndex % Math.max(1, quotes.length)] || quotes[0])?.text}
+                    </div>
+                    <div
+                      style={{ fontFamily: settings.activeFont || 'Inter' }}
+                      className="text-[11px] text-white/70"
+                    >
+                      UI Font: <span className="text-white">{settings.activeFont}</span> · Serif:{' '}
+                      <span className="text-white">{settings.serifFont}</span> · Auto-rotate every{' '}
+                      {Math.round(24 / Math.max(0.4, settings.flowingTextSpeed))}s
+                    </div>
+                  </div>
                 </div>
 
                 {/* Custom Fonts Loaded */}
@@ -757,30 +831,41 @@ export const StudioModal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Visible Widgets Toggles */}
-                <div className="studio-card rounded-2xl p-4">
-                  <div className="text-xs font-semibold mb-2.5">Active Desktop Widgets</div>
-                  <div className="grid grid-cols-3 gap-2.5 text-xs">
-                    {(
-                      [
-                        ['music', 'Music Visualizer'],
-                        ['clock', 'Clock & Weather'],
-                        ['quote', 'Editorial Quote'],
-                        ['focus', 'Daily Focus Card'],
-                        ['search', 'Command Search Bar']
-                      ] as const
-                    ).map(([key, label]) => (
-                      <div
-                        key={key}
-                        className="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/15"
-                      >
-                        <span>{label}</span>
-                        <ToggleSwitch
-                          checked={widgets[key].visible}
-                          onChange={() => toggleWidgetVisibility(key)}
-                        />
-                      </div>
-                    ))}
+                {/* Visible Widgets Toggles + Live Layout Preview */}
+                <div className="studio-card rounded-2xl p-4 flex gap-4 items-center">
+                  <div className="flex-1">
+                    <div className="text-xs font-semibold mb-2.5">Active Desktop Widgets</div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      {(
+                        [
+                          ['music', 'Music Visualizer'],
+                          ['clock', 'Clock & Weather'],
+                          ['quote', 'Editorial Quote'],
+                          ['focus', 'Daily Focus Card'],
+                          ['search', 'Command Search Bar'],
+                          ['taskbar', 'Taskbar & Apps Dock']
+                        ] as const
+                      ).map(([key, label]) => (
+                        <div
+                          key={key}
+                          className="flex items-center justify-between p-2 rounded-xl bg-white/5 border border-white/15"
+                        >
+                          <span className="text-[11px]">{label}</span>
+                          <ToggleSwitch
+                            checked={widgets[key].visible}
+                            onChange={() => toggleWidgetVisibility(key)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="w-[210px] shrink-0">
+                    <StudioLivePreview
+                      environment="home"
+                      compact
+                      title="Widget Layout Preview"
+                      subtitle="Updates as you toggle"
+                    />
                   </div>
                 </div>
 
@@ -846,17 +931,17 @@ export const StudioModal: React.FC = () => {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="studio-card rounded-2xl p-4">
-                    <MiniPreviewCard
+                    <StudioLivePreview
+                      environment="home"
                       title="Active Desktop Live Canvas"
                       subtitle="Interactive Widgets + Notes"
-                      preset={settings.wallpaperPreset}
                     />
                   </div>
                   <div className="studio-card rounded-2xl p-4 flex flex-col justify-between gap-3">
-                    <MiniPreviewCard
+                    <StudioLivePreview
+                      environment="lock"
                       title="Windows Lock Screen Preview"
                       subtitle="Synced Typography & Clock"
-                      preset={settings.wallpaperPreset}
                     />
                     <button
                       onClick={handleCaptureLockScreen}
@@ -872,11 +957,39 @@ export const StudioModal: React.FC = () => {
             {/* SYSTEM SETTINGS & WALLPAPERS TAB */}
             {studioTab === 'system' && (
               <div className="flex flex-col gap-4">
-                <div>
-                  <h2 className="text-lg font-semibold">Live Wallpaper & Windows Integration</h2>
-                  <p className="text-xs text-white/65">
-                    Choose an animated wallpaper preset, load custom video, or attach to Windows WorkerW
-                  </p>
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h2 className="text-lg font-semibold">Live Wallpaper & Windows Integration</h2>
+                    <p className="text-xs text-white/65">
+                      Live visual implementation preview updates as you change wallpaper, taskbar, or window layers
+                    </p>
+                  </div>
+                </div>
+
+                {/* Top Live Implementation Preview Banner */}
+                <div className="studio-card rounded-2xl p-3.5 flex items-center gap-4">
+                  <div className="w-[235px] shrink-0">
+                    <StudioLivePreview
+                      environment="home"
+                      compact
+                      showAppOverlaySample
+                      showPhysicsGuides
+                    />
+                  </div>
+                  <div className="flex-1 text-xs flex flex-col gap-1.5">
+                    <div className="text-[10px] uppercase tracking-wider text-purple-200/80 font-semibold">
+                      Current Desktop Implementation
+                    </div>
+                    <div className="text-white/90">
+                      • <b>Wallpaper:</b> {WALLPAPER_PRESETS.find(w => w.id === settings.wallpaperPreset)?.name} ({settings.wallpaperSpeed.toFixed(1)}x)
+                    </div>
+                    <div className="text-white/90">
+                      • <b>Layer:</b> {settings.desktopMode === 'background' ? 'Background Layer (behind apps, Windows taskbar free)' : settings.desktopMode === 'workerw' ? 'WorkerW (pinned behind desktop icons)' : 'Standard Floating Window'}
+                    </div>
+                    <div className="text-white/90">
+                      • <b>Taskbar Dock:</b> {settings.taskbarMode} · <b>App Dimming:</b> {settings.dimBehindExternalApps ? 'ON' : 'OFF'}
+                    </div>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -884,17 +997,23 @@ export const StudioModal: React.FC = () => {
                     <button
                       key={p.id}
                       onClick={() => updateSettings({ wallpaperPreset: p.id as any })}
-                      className={`p-3 rounded-xl border text-left transition-all ${
+                      className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-3 ${
                         settings.wallpaperPreset === p.id
                           ? 'bg-white/20 border-white/55'
                           : 'bg-white/5 border-white/15 hover:bg-white/10'
                       }`}
                     >
-                      <div className="flex items-center justify-between text-xs font-semibold">
-                        <span>{p.name}</span>
-                        {settings.wallpaperPreset === p.id && <Check size={13} />}
+                      <div
+                        className="w-12 h-9 rounded-lg border border-white/25 shrink-0"
+                        style={{ background: PRESET_SWATCHES[p.id] }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between text-xs font-semibold">
+                          <span className="truncate">{p.name}</span>
+                          {settings.wallpaperPreset === p.id && <Check size={13} className="shrink-0" />}
+                        </div>
+                        <div className="text-[10.5px] text-white/60 mt-0.5 truncate">{p.desc}</div>
                       </div>
-                      <div className="text-[11px] text-white/60 mt-0.5">{p.desc}</div>
                     </button>
                   ))}
                 </div>
@@ -970,6 +1089,10 @@ export const StudioModal: React.FC = () => {
                           : 'bg-white/5 border-white/15 hover:bg-white/15'
                       }`}
                     >
+                      <div className="h-7 rounded-md bg-black/25 border border-white/15 mb-2 p-1 flex flex-col justify-between">
+                        <div className="w-8 h-1.5 rounded-xs bg-sky-300/70 self-center" />
+                        <div className="w-full h-1 rounded-xs bg-purple-400/75" />
+                      </div>
                       <div className="font-semibold">Background Layer</div>
                       <div className="text-[10px] text-white/60 mt-0.5">Behind apps · Taskbar free</div>
                     </button>
@@ -981,6 +1104,11 @@ export const StudioModal: React.FC = () => {
                           : 'bg-white/5 border-white/15 hover:bg-white/15'
                       }`}
                     >
+                      <div className="h-7 rounded-md bg-black/25 border border-white/15 mb-2 p-1 flex items-center gap-1">
+                        <div className="w-1.5 h-1.5 rounded-xs bg-white/80" />
+                        <div className="w-1.5 h-1.5 rounded-xs bg-white/80" />
+                        <div className="flex-1 h-2 rounded-xs bg-purple-400/50" />
+                      </div>
                       <div className="font-semibold">WorkerW Wallpaper</div>
                       <div className="text-[10px] text-white/60 mt-0.5">Behind desktop icons</div>
                     </button>
@@ -992,9 +1120,84 @@ export const StudioModal: React.FC = () => {
                           : 'bg-white/5 border-white/15 hover:bg-white/15'
                       }`}
                     >
+                      <div className="h-7 rounded-md bg-black/25 border border-white/15 mb-2 p-1 flex items-center justify-center">
+                        <div className="w-10 h-3.5 rounded-xs bg-purple-300/80 border border-white/50" />
+                      </div>
                       <div className="font-semibold">Standard Window</div>
                       <div className="text-[10px] text-white/60 mt-0.5">Foreground editing</div>
                     </button>
+                  </div>
+                </div>
+
+                {/* Adaptive Taskbar & Apps Dock Mode */}
+                <div className="studio-card rounded-2xl p-4 flex flex-col gap-3 text-xs">
+                  <div>
+                    <div className="font-semibold text-white">Adaptive Taskbar & Apps Dock</div>
+                    <div className="text-[11px] text-white/60 mt-0.5">
+                      Auto-adapts to Windows taskbar so they never collide or duplicate the system clock
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {(
+                      [
+                        ['auto', 'Adaptive (Auto)', 'Compact when Win bar visible'],
+                        ['compact', 'Compact Dock', 'Floating corner pills'],
+                        ['full', 'Full Taskbar', 'Edge-to-edge bar'],
+                        ['hidden', 'Hidden', 'Minimal wallpaper only']
+                      ] as const
+                    ).map(([id, label, desc]) => (
+                      <button
+                        key={id}
+                        onClick={() => {
+                          updateSettings({ taskbarMode: id });
+                          notify(`Taskbar mode: ${label}`);
+                        }}
+                        className={`p-2 rounded-xl border text-left transition-all ${
+                          settings.taskbarMode === id
+                            ? 'bg-white/25 border-white/60'
+                            : 'bg-white/5 border-white/15 hover:bg-white/15'
+                        }`}
+                      >
+                        <div className="h-6 rounded-md bg-black/25 border border-white/15 mb-1.5 relative overflow-hidden">
+                          {id === 'compact' || id === 'auto' ? (
+                            <>
+                              <span className="absolute bottom-1 left-1 w-3 h-1.5 rounded-xs bg-purple-300/85" />
+                              <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-4 h-1.5 rounded-full bg-white/60" />
+                              <span className="absolute bottom-1 right-1 w-2.5 h-1.5 rounded-xs bg-purple-300/85" />
+                            </>
+                          ) : id === 'full' ? (
+                            <span className="absolute inset-x-0 bottom-0 h-2 bg-purple-300/80" />
+                          ) : (
+                            <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-4 h-1.5 rounded-full bg-white/55" />
+                          )}
+                        </div>
+                        <div className="font-semibold text-[11px]">{label}</div>
+                        <div className="text-[10px] text-white/60 mt-0.5">{desc}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-white/15 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-white">
+                        Hide Windows Taskbar while DeskCanvas Runs
+                      </div>
+                      <div className="text-[11px] text-white/60 mt-0.5">
+                        Replaces Windows taskbar with DeskCanvas always-on-top taskbar & quick settings; automatically restored when exiting
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={Boolean(settings.hideWindowsTaskbar)}
+                      onChange={() => {
+                        const next = !settings.hideWindowsTaskbar;
+                        updateSettings({ hideWindowsTaskbar: next });
+                        notify(
+                          next
+                            ? 'Windows taskbar hidden — DeskCanvas taskbar active'
+                            : 'Windows taskbar restored'
+                        );
+                      }}
+                    />
                   </div>
                 </div>
 
@@ -1026,6 +1229,131 @@ export const StudioModal: React.FC = () => {
                         </button>
                       ))}
                     </div>
+                  )}
+                </div>
+
+                {/* Launch on Windows Startup */}
+                <div className="studio-card rounded-2xl p-4 flex items-center justify-between text-xs">
+                  <div>
+                    <div className="font-semibold text-white">Start DeskCanvas with Windows</div>
+                    <div className="text-[11px] text-white/60 mt-0.5">
+                      Automatically launch live wallpaper & desktop notes when signing into Windows
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={Boolean(settings.openAtLogin)}
+                    onChange={async () => {
+                      const next = !settings.openAtLogin;
+                      updateSettings({ openAtLogin: next });
+                      await window.electronAPI?.setOpenAtLogin(next);
+                      notify(next ? 'Enabled Windows startup launch' : 'Disabled Windows startup launch');
+                    }}
+                  />
+                </div>
+
+                {/* App Launch Transition & Ambient Backdrop */}
+                <div className="studio-card rounded-2xl p-4 flex flex-col gap-3 text-xs">
+                  <div className="font-semibold text-white">App Transition & Focus Ambiance</div>
+                  <div className="grid grid-cols-2 gap-6">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-white/90">Smooth App Launch Transitions</div>
+                        <div className="text-[10px] text-white/55">Frosted bloom card when opening apps</div>
+                      </div>
+                      <ToggleSwitch
+                        checked={Boolean(settings.smoothAppTransitions)}
+                        onChange={() =>
+                          updateSettings({ smoothAppTransitions: !settings.smoothAppTransitions })
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-white/90">Dim Desktop Behind Open Apps</div>
+                        <div className="text-[10px] text-white/55">Soften canvas while working in apps</div>
+                      </div>
+                      <ToggleSwitch
+                        checked={Boolean(settings.dimBehindExternalApps)}
+                        onChange={() =>
+                          updateSettings({ dimBehindExternalApps: !settings.dimBehindExternalApps })
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Diagnostics, Compatibility & Maintenance */}
+                <div className="studio-card rounded-2xl p-4 flex flex-col gap-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <div className="font-semibold text-white">
+                      System Diagnostics, Recovery & Maintenance
+                    </div>
+                    <button
+                      onClick={async () => {
+                        const d = await window.electronAPI?.getDiagnostics();
+                        if (d) setDiagnostics(d);
+                      }}
+                      className="text-[11px] text-purple-200 hover:text-white underline"
+                    >
+                      Refresh Diagnostics
+                    </button>
+                  </div>
+
+                  {diagnostics && (
+                    <div className="grid grid-cols-3 gap-2 text-[11px] text-white/80 bg-black/20 p-3 rounded-xl border border-white/10">
+                      <div>
+                        <span className="text-white/50">OS:</span> {diagnostics.osLabel}
+                      </div>
+                      <div>
+                        <span className="text-white/50">Displays:</span> {diagnostics.displayCount} ({diagnostics.primaryResolution} @ {diagnostics.dpiScale}x)
+                      </div>
+                      <div>
+                        <span className="text-white/50">Memory RSS:</span> {diagnostics.memoryMb} MB
+                      </div>
+                      <div>
+                        <span className="text-white/50">Theme:</span> {diagnostics.osDarkTheme ? 'Windows Dark' : 'Windows Light'}
+                      </div>
+                      <div>
+                        <span className="text-white/50">Power:</span> {diagnostics.onBattery ? 'On Battery' : 'AC Power'}
+                      </div>
+                      <div>
+                        <span className="text-white/50">Runtime:</span> Electron {diagnostics.versions?.electron}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={async () => {
+                        const ok = await restoreFromBackup();
+                        notify(ok ? 'Restored workspace from rolling backup' : 'No backup snapshot available yet');
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15"
+                    >
+                      Rollback to Last Backup
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await window.electronAPI?.clearCaches();
+                        notify('Cleared app & icon caches');
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15"
+                    >
+                      Clear Caches
+                    </button>
+                    <button
+                      onClick={async () => {
+                        const res = await window.electronAPI?.checkUpdates();
+                        if (res) setUpdateStatus(res.message);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20"
+                    >
+                      Check for Updates
+                    </button>
+                  </div>
+
+                  {updateStatus && (
+                    <div className="text-[11px] text-purple-200">{updateStatus}</div>
                   )}
                 </div>
               </div>

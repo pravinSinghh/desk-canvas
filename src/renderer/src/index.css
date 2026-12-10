@@ -19,6 +19,7 @@ body,
   padding: 0;
   overflow: hidden;
   user-select: none;
+  background: transparent;
 }
 
 /* Custom Scrollbars */
@@ -81,6 +82,14 @@ body,
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.24);
   box-shadow: 0 8px 24px rgba(12, 6, 34, 0.35);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Custom White-Knob Range Slider matching Studio v2.0 */
