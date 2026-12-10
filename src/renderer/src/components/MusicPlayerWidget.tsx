@@ -1,6 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, MoreHorizontal, FolderOpen } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  MoreHorizontal,
+  FolderOpen,
+  Radio,
+  Music2
+} from 'lucide-react';
 import { useNoteStore } from '../store/useNoteStore';
+import { SystemMediaState } from '../types';
 import { applyGridAndDocking } from '../utils/dragHelpers';
 
 const BUILTIN_TRACKS = [
@@ -22,16 +34,22 @@ export const MusicPlayerWidget: React.FC = () => {
     settings,
     updateSettings,
     dragModeActive,
+    wallpaperPaused,
     setGhostLine
   } = useNoteStore();
 
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [localPlaying, setLocalPlaying] = useState(false);
   const [trackIndex, setTrackIndex] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
+  const [localElapsed, setLocalElapsed] = useState(0);
   const [volume, setVolume] = useState(0.65);
   const [muted, setMuted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [tick, setTick] = useState(0);
+
+  const [systemMedia, setSystemMedia] = useState<SystemMediaState | null>(null);
+  const [syncedPosSec, setSyncedPosSec] = useState(0);
+  const lastTrackKeyRef = useRef('');
+  const lastReportedPosRef = useRef(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -41,27 +59,73 @@ export const MusicPlayerWidget: React.FC = () => {
 
   const pos = widgets.music;
   const activeTrack = BUILTIN_TRACKS[trackIndex] || BUILTIN_TRACKS[0];
-  const displayTitle = settings.musicTrackPath ? settings.musicTrackTitle : activeTrack.title;
 
+  const isSyncedActive = Boolean(settings.systemMediaSync && systemMedia?.available);
+  const isPlaying = isSyncedActive ? systemMedia?.status === 'Playing' : localPlaying;
+
+  // Poll Windows Global System Media Transport Controls (Chrome YouTube, Spotify, Edge, VLC, etc.)
+  useEffect(() => {
+    if (!pos.visible || wallpaperPaused || !window.electronAPI?.getSystemMedia) {
+      return;
+    }
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await window.electronAPI!.getSystemMedia();
+        if (cancelled || !res) return;
+        setSystemMedia(res);
+
+        const trackKey = `${res.source}|${res.title}|${res.artist}`;
+        if (trackKey !== lastTrackKeyRef.current) {
+          lastTrackKeyRef.current = trackKey;
+          lastReportedPosRef.current = res.position;
+          setSyncedPosSec(res.position);
+        } else if (Math.abs(res.position - lastReportedPosRef.current) > 2.2) {
+          lastReportedPosRef.current = res.position;
+          setSyncedPosSec(res.position);
+        }
+      } catch {}
+    };
+
+    poll();
+    const interval = setInterval(poll, settings.systemMediaSync ? 1600 : 3200);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [pos.visible, settings.systemMediaSync, wallpaperPaused]);
+
+  // Waveform animation & smooth timeline progress tick (250ms)
   useEffect(() => {
     if (!isPlaying) return;
     const timer = setInterval(() => {
       setTick(t => t + 1);
-      setElapsed(prev => (prev + 1 >= activeTrack.duration ? 0 : prev + 1));
+      if (isSyncedActive) {
+        setSyncedPosSec(prev => {
+          const maxD = systemMedia?.duration || 0;
+          if (maxD > 0 && prev + 0.25 >= maxD) return maxD;
+          return prev + 0.25;
+        });
+      } else {
+        setLocalElapsed(prev => (prev + 1 >= activeTrack.duration * 4 ? 0 : prev + 1));
+      }
     }, 250);
     return () => clearInterval(timer);
-  }, [isPlaying, activeTrack.duration]);
+  }, [isPlaying, isSyncedActive, systemMedia?.duration, activeTrack.duration]);
 
-  // Ambient Web Audio pad for built-in lofi tracks when no local audio file is loaded
+  // Ambient Web Audio pad for built-in lofi tracks (disabled automatically while synced to external system audio)
   useEffect(() => {
+    const shouldPlayLocal = localPlaying && !isSyncedActive;
+
     if (settings.musicTrackPath && audioRef.current) {
       audioRef.current.volume = muted ? 0 : volume;
-      if (isPlaying) audioRef.current.play().catch(() => {});
+      if (shouldPlayLocal) audioRef.current.play().catch(() => {});
       else audioRef.current.pause();
       return;
     }
 
-    if (isPlaying) {
+    if (shouldPlayLocal) {
       try {
         const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
         const ctx = audioCtxRef.current || new AudioCtx();
@@ -83,9 +147,7 @@ export const MusicPlayerWidget: React.FC = () => {
           return osc;
         });
         oscNodesRef.current = oscs;
-      } catch {
-        // Ignore audio context autoplay blocks
-      }
+      } catch {}
     } else {
       oscNodesRef.current.forEach(o => {
         try {
@@ -105,7 +167,7 @@ export const MusicPlayerWidget: React.FC = () => {
       });
       oscNodesRef.current = [];
     };
-  }, [isPlaying, trackIndex, settings.musicTrackPath]);
+  }, [localPlaying, isSyncedActive, trackIndex, settings.musicTrackPath]);
 
   useEffect(() => {
     if (gainNodeRef.current) {
@@ -119,13 +181,54 @@ export const MusicPlayerWidget: React.FC = () => {
   if (!pos.visible) return null;
 
   const formatSec = (s: number) => {
-    const mins = Math.floor(s / 60);
-    const secs = Math.floor(s % 60);
+    const safe = Math.max(0, Math.floor(s));
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const elapsedSeconds = Math.floor(elapsed / 4);
-  const remainingSeconds = Math.max(0, activeTrack.duration - elapsedSeconds);
+  const elapsedSeconds = isSyncedActive ? Math.floor(syncedPosSec) : Math.floor(localElapsed / 4);
+  const totalDuration = isSyncedActive ? Math.floor(systemMedia?.duration || 0) : activeTrack.duration;
+  const remainingSeconds = Math.max(0, totalDuration - elapsedSeconds);
+
+  const displayTitle = isSyncedActive
+    ? systemMedia?.title || 'System Media Playing'
+    : settings.musicTrackPath
+    ? settings.musicTrackTitle
+    : activeTrack.title;
+
+  const displaySub = isSyncedActive
+    ? [systemMedia?.artist, systemMedia?.source].filter(Boolean).join(' · ')
+    : 'Local Ambient';
+
+  const handleTogglePlay = async () => {
+    if (isSyncedActive && window.electronAPI?.sendMediaCommand) {
+      const next = await window.electronAPI.sendMediaCommand('TOGGLE');
+      if (next) setSystemMedia(next);
+    } else {
+      setLocalPlaying(p => !p);
+    }
+  };
+
+  const handlePrev = async () => {
+    if (isSyncedActive && window.electronAPI?.sendMediaCommand) {
+      const next = await window.electronAPI.sendMediaCommand('PREV');
+      if (next) setSystemMedia(next);
+    } else {
+      setTrackIndex(i => (i - 1 + BUILTIN_TRACKS.length) % BUILTIN_TRACKS.length);
+      setLocalElapsed(0);
+    }
+  };
+
+  const handleNext = async () => {
+    if (isSyncedActive && window.electronAPI?.sendMediaCommand) {
+      const next = await window.electronAPI.sendMediaCommand('NEXT');
+      if (next) setSystemMedia(next);
+    } else {
+      setTrackIndex(i => (i + 1) % BUILTIN_TRACKS.length);
+      setLocalElapsed(0);
+    }
+  };
 
   const handleMouseDown = (e: React.MouseEvent) => {
     if (!settings.enableDrag && !dragModeActive) return;
@@ -137,8 +240,8 @@ export const MusicPlayerWidget: React.FC = () => {
     const initX = pos.x;
     const initY = pos.y;
     const rect = cardRef.current?.getBoundingClientRect();
-    const elemW = rect?.width || 336;
-    const elemH = rect?.height || 124;
+    const elemW = rect?.width || 344;
+    const elemH = rect?.height || 132;
 
     const onMove = (me: MouseEvent) => {
       const next = applyGridAndDocking(
@@ -174,11 +277,15 @@ export const MusicPlayerWidget: React.FC = () => {
     const file = await window.electronAPI.openFileDialog('audio');
     if (file) {
       const name = file.split(/[\\/]/).pop()?.replace(/\.[^/.]+$/, '') || 'Local Audio';
-      updateSettings({ musicTrackPath: file, musicTrackTitle: name });
-      setElapsed(0);
-      setIsPlaying(true);
+      updateSettings({ systemMediaSync: false, musicTrackPath: file, musicTrackTitle: name });
+      setLocalElapsed(0);
+      setLocalPlaying(true);
     }
   };
+
+  const audioSrc = settings.musicTrackPath
+    ? `deskmedia://local?file=${encodeURIComponent(settings.musicTrackPath)}`
+    : undefined;
 
   return (
     <div
@@ -190,35 +297,110 @@ export const MusicPlayerWidget: React.FC = () => {
         top: `${pos.y}px`,
         fontFamily: settings.activeFont || 'Inter'
       }}
-      className={`fixed z-20 w-[336px] rounded-2xl px-4 py-3 widget-glass text-white transition-shadow ${
+      className={`fixed z-20 w-[346px] rounded-2xl px-4 py-3 widget-glass text-white transition-shadow ${
         dragModeActive ? 'ring-1 ring-white/50 cursor-grab active:cursor-grabbing' : ''
       }`}
     >
-      {settings.musicTrackPath && <audio ref={audioRef} src={settings.musicTrackPath} loop />}
+      {audioSrc && <audio ref={audioRef} src={audioSrc} loop />}
 
-      {/* Header */}
-      <div className="flex items-center justify-between text-[11px] mb-2">
-        <div className="truncate pr-2 text-white/85">
-          <span className="text-white/60">Now Playing: </span>
-          <span className="font-semibold text-white">{displayTitle}</span>
+      {/* Header with Album Art / Source Pill */}
+      <div className="flex items-center justify-between gap-2 text-[11px] mb-2">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {isSyncedActive && systemMedia?.thumbnailDataUrl ? (
+            <img
+              src={systemMedia.thumbnailDataUrl}
+              alt=""
+              className="w-8 h-8 rounded-lg object-cover border border-white/25 shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-lg bg-white/12 border border-white/20 flex items-center justify-center shrink-0">
+              {isSyncedActive ? (
+                <Radio size={14} className={isPlaying ? 'text-emerald-200 animate-pulse' : 'text-purple-200'} />
+              ) : (
+                <Music2 size={14} className="text-purple-200" />
+              )}
+            </div>
+          )}
+
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-semibold text-white leading-tight" title={displayTitle}>
+              {displayTitle}
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-white/65 truncate mt-0.5">
+              {isSyncedActive && (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    isPlaying ? 'bg-emerald-300' : 'bg-amber-200'
+                  }`}
+                />
+              )}
+              <span className="truncate">{displaySub}</span>
+            </div>
+          </div>
         </div>
-        <div className="relative">
+
+        <div className="relative shrink-0">
           <button
             onClick={() => setMenuOpen(v => !v)}
             className="p-1 rounded-lg hover:bg-white/15 text-white/75 hover:text-white transition-colors"
-            title="Audio Track Options"
+            title="Audio Source & Track Options"
           >
             <MoreHorizontal size={14} />
           </button>
           {menuOpen && (
-            <div className="absolute right-0 top-6 w-52 rounded-xl studio-glass p-1.5 z-50 text-xs anim-fade-in">
+            <div className="absolute right-0 top-6 w-60 rounded-xl studio-glass p-1.5 z-50 text-xs anim-fade-in">
+              <button
+                onClick={() => {
+                  updateSettings({ systemMediaSync: !settings.systemMediaSync });
+                  setMenuOpen(false);
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/15 flex items-center justify-between text-purple-100"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Radio size={12} /> Sync System Audio
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/15">
+                  {settings.systemMediaSync ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              {settings.systemMediaSync && systemMedia && systemMedia.sessions.length > 0 && (
+                <>
+                  <div className="px-2.5 pt-1.5 pb-0.5 text-[9.5px] uppercase tracking-wider text-white/50">
+                    Active Sources
+                  </div>
+                  {systemMedia.sessions.map(s => (
+                    <button
+                      key={`${s.rawSource}-${s.index}`}
+                      onClick={async () => {
+                        const updated = await window.electronAPI?.selectMediaSource(s.rawSource);
+                        if (updated) setSystemMedia(updated);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/15 flex items-center justify-between gap-2 text-white/90"
+                    >
+                      <span className="truncate">{s.source}: {s.title || 'Media'}</span>
+                      <span className="text-[9.5px] text-white/55 shrink-0">{s.status}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+
+              <div className="h-px bg-white/15 my-1" />
+              <div className="px-2.5 pb-0.5 text-[9.5px] uppercase tracking-wider text-white/50">
+                Built-in Ambient
+              </div>
               {BUILTIN_TRACKS.map((tr, i) => (
                 <button
                   key={tr.title}
                   onClick={() => {
-                    updateSettings({ musicTrackPath: undefined, musicTrackTitle: tr.title });
+                    updateSettings({
+                      systemMediaSync: false,
+                      musicTrackPath: undefined,
+                      musicTrackTitle: tr.title
+                    });
                     setTrackIndex(i);
-                    setElapsed(0);
+                    setLocalElapsed(0);
                     setMenuOpen(false);
                   }}
                   className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/15 truncate text-white/85"
@@ -238,6 +420,52 @@ export const MusicPlayerWidget: React.FC = () => {
         </div>
       </div>
 
+      {/* Inline Audio Source Switcher Bar */}
+      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar mb-2 pb-0.5">
+        {systemMedia?.sessions.map(s => {
+          const active =
+            isSyncedActive &&
+            systemMedia.source === s.source &&
+            (!systemMedia.title || !s.title || systemMedia.title === s.title);
+          return (
+            <button
+              key={`${s.rawSource}-${s.index}`}
+              onClick={async () => {
+                if (!settings.systemMediaSync) {
+                  updateSettings({ systemMediaSync: true });
+                }
+                const updated = await window.electronAPI?.selectMediaSource(s.rawSource);
+                if (updated) setSystemMedia(updated);
+              }}
+              className={`px-2 py-0.5 rounded-full text-[9.5px] font-medium whitespace-nowrap transition-all border shrink-0 flex items-center gap-1 ${
+                active
+                  ? 'bg-white/25 border-white/45 text-white shadow-sm'
+                  : 'bg-white/8 border-white/15 text-white/65 hover:text-white hover:bg-white/15'
+              }`}
+              title={`${s.source}: ${s.title || 'Media'} (${s.status})`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  s.status === 'Playing' ? 'bg-emerald-300' : 'bg-white/40'
+                }`}
+              />
+              {s.source}
+            </button>
+          );
+        })}
+        <button
+          onClick={() => updateSettings({ systemMediaSync: false })}
+          className={`px-2 py-0.5 rounded-full text-[9.5px] font-medium whitespace-nowrap transition-all border shrink-0 ${
+            !isSyncedActive
+              ? 'bg-white/25 border-white/45 text-white shadow-sm'
+              : 'bg-white/8 border-white/15 text-white/65 hover:text-white hover:bg-white/15'
+          }`}
+          title="Switch to Built-in Ambient Audio"
+        >
+          Built-in
+        </button>
+      </div>
+
       {/* Waveform Visualizer */}
       <div className="flex items-center gap-2.5 mb-2.5">
         <span className="text-[10px] font-mono text-white/70 tabular-nums w-8">
@@ -254,43 +482,39 @@ export const MusicPlayerWidget: React.FC = () => {
                 className="w-[2px] rounded-full bg-white/85 transition-all duration-150"
                 style={{
                   height: `${Math.round(dynamic * 24)}px`,
-                  opacity: isPlaying ? 0.55 + dynamic * 0.45 : 0.65
+                  opacity: isPlaying ? 0.55 + dynamic * 0.45 : 0.55
                 }}
               />
             );
           })}
         </div>
         <span className="text-[10px] font-mono text-white/70 tabular-nums w-10 text-right">
-          -{formatSec(remainingSeconds)}
+          {totalDuration > 0 ? `-${formatSec(remainingSeconds)}` : '--:--'}
         </span>
       </div>
 
-      {/* Controls */}
+      {/* Transport Controls */}
       <div className="flex items-center justify-between">
-        <div className="w-20" />
+        <div className="w-20 text-[10px] text-white/60 truncate">
+          {isSyncedActive ? `${systemMedia?.source} Sync` : 'Built-in'}
+        </div>
         <div className="flex items-center gap-4">
           <button
-            onClick={() => {
-              setTrackIndex(i => (i - 1 + BUILTIN_TRACKS.length) % BUILTIN_TRACKS.length);
-              setElapsed(0);
-            }}
+            onClick={handlePrev}
             className="text-white/80 hover:text-white transition-colors"
             title="Previous Track"
           >
             <SkipBack size={14} fill="currentColor" />
           </button>
           <button
-            onClick={() => setIsPlaying(p => !p)}
+            onClick={handleTogglePlay}
             className="text-white hover:scale-110 transition-transform"
             title={isPlaying ? 'Pause' : 'Play'}
           >
             {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
           </button>
           <button
-            onClick={() => {
-              setTrackIndex(i => (i + 1) % BUILTIN_TRACKS.length);
-              setElapsed(0);
-            }}
+            onClick={handleNext}
             className="text-white/80 hover:text-white transition-colors"
             title="Next Track"
           >
@@ -299,25 +523,29 @@ export const MusicPlayerWidget: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5 w-20 justify-end">
-          <button
-            onClick={() => setMuted(m => !m)}
-            className="text-white/75 hover:text-white"
-            title={muted ? 'Unmute' : 'Mute'}
-          >
-            {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-          </button>
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.02"
-            value={muted ? 0 : volume}
-            onChange={e => {
-              setMuted(false);
-              setVolume(parseFloat(e.target.value));
-            }}
-            className="studio-slider w-12"
-          />
+          {!isSyncedActive && (
+            <>
+              <button
+                onClick={() => setMuted(m => !m)}
+                className="text-white/75 hover:text-white"
+                title={muted ? 'Unmute' : 'Mute'}
+              >
+                {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              </button>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.02"
+                value={muted ? 0 : volume}
+                onChange={e => {
+                  setMuted(false);
+                  setVolume(parseFloat(e.target.value));
+                }}
+                className="studio-slider w-12"
+              />
+            </>
+          )}
         </div>
       </div>
     </div>

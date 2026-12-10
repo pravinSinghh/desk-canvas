@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   StickyNote,
@@ -21,16 +21,31 @@ export const SearchBarWidget: React.FC = () => {
     systemApps,
     runningWindows,
     refreshSystemItems,
+    searchFocusTick,
     setActiveNote,
     setActiveQuoteIndex,
     addNote,
     setStudioOpen,
     dragModeActive,
-    setDragModeActive
+    setDragModeActive,
+    openCanvasApp,
+    launchExternalApp,
+    focusExternalWindow,
+    displayInfo,
+    settings
   } = useNoteStore();
 
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (searchFocusTick > 0) {
+      inputRef.current?.focus();
+      setFocused(true);
+      refreshSystemItems();
+    }
+  }, [searchFocusTick, refreshSystemItems]);
 
   const pos = widgets.search;
 
@@ -98,6 +113,19 @@ export const SearchBarWidget: React.FC = () => {
 
   const matchedCommands = q ? commands.filter(c => c.label.toLowerCase().includes(q)) : commands.slice(0, 3);
 
+  const canvasTools = useMemo(
+    () => [
+      { id: 'calculator' as const, label: 'Canvas Calculator (Themed)' },
+      { id: 'notepad' as const, label: 'Canvas Quick Notepad (Themed)' },
+      { id: 'files' as const, label: 'Canvas File Browser (Themed)' }
+    ],
+    []
+  );
+
+  const matchedCanvasTools = q
+    ? canvasTools.filter(t => t.label.toLowerCase().includes(q))
+    : [];
+
   const handleFocus = () => {
     setFocused(true);
     refreshSystemItems();
@@ -105,12 +133,14 @@ export const SearchBarWidget: React.FC = () => {
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && q) {
-      if (matchedWindows.length > 0) {
-        window.electronAPI?.focusRunningWindow(matchedWindows[0].hwnd);
+      if (matchedCanvasTools.length > 0) {
+        openCanvasApp(matchedCanvasTools[0].id);
+      } else if (matchedWindows.length > 0) {
+        focusExternalWindow(matchedWindows[0].title, matchedWindows[0].hwnd);
       } else if (matchedApps.length > 0) {
-        window.electronAPI?.launchSystemTarget(matchedApps[0].path);
+        launchExternalApp(matchedApps[0].name, matchedApps[0].path, matchedApps[0].iconDataUrl);
       } else if (matchedDocs.length > 0) {
-        window.electronAPI?.launchSystemTarget(matchedDocs[0].path);
+        launchExternalApp(matchedDocs[0].name, matchedDocs[0].path);
       } else if (matchedNotes.length > 0) {
         setActiveNote(matchedNotes[0].id);
       } else if (matchedCommands.length > 0) {
@@ -121,13 +151,45 @@ export const SearchBarWidget: React.FC = () => {
     }
   };
 
+  const isFullTaskbar =
+    Boolean(widgets.taskbar?.visible) &&
+    settings.taskbarMode !== 'hidden' &&
+    (settings.hideWindowsTaskbar ||
+      settings.taskbarMode === 'full' ||
+      (settings.taskbarMode === 'auto' &&
+        (displayInfo.taskbarAutoHidden || settings.desktopMode === 'workerw')));
+
   return (
     <div
       onContextMenu={e => e.stopPropagation()}
-      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center"
+      className={`fixed left-1/2 -translate-x-1/2 z-30 flex flex-col items-center transition-all ${
+        isFullTaskbar ? 'bottom-14' : 'bottom-4'
+      }`}
     >
       {(focused || q.length > 0) && (
         <div className="mb-2.5 w-[440px] max-w-[92vw] rounded-2xl studio-glass p-2 text-xs text-white anim-fade-in max-h-80 overflow-y-auto">
+          {matchedCanvasTools.length > 0 && (
+            <div className="mb-1.5">
+              <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-purple-200/80 font-semibold">
+                DeskCanvas Themed Apps
+              </div>
+              {matchedCanvasTools.map(tool => (
+                <button
+                  key={tool.id}
+                  onMouseDown={() => {
+                    openCanvasApp(tool.id);
+                    setQuery('');
+                    setFocused(false);
+                  }}
+                  className="w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-xl hover:bg-white/15 text-left transition-colors"
+                >
+                  <span className="font-medium">{tool.label}</span>
+                  <span className="text-[10px] text-purple-200">In-Canvas</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           {matchedWindows.length > 0 && (
             <div className="mb-1.5">
               <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider text-white/55 font-semibold">
@@ -137,7 +199,7 @@ export const SearchBarWidget: React.FC = () => {
                 <button
                   key={w.hwnd}
                   onMouseDown={() => {
-                    window.electronAPI?.focusRunningWindow(w.hwnd);
+                    focusExternalWindow(w.title, w.hwnd);
                     setQuery('');
                     setFocused(false);
                   }}
@@ -162,14 +224,18 @@ export const SearchBarWidget: React.FC = () => {
                 <button
                   key={appItem.id}
                   onMouseDown={() => {
-                    window.electronAPI?.launchSystemTarget(appItem.path);
+                    launchExternalApp(appItem.name, appItem.path, appItem.iconDataUrl);
                     setQuery('');
                     setFocused(false);
                   }}
                   className="w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-xl hover:bg-white/15 text-left transition-colors"
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    <Rocket size={13} className="text-sky-200 shrink-0" />
+                    {appItem.iconDataUrl ? (
+                      <img src={appItem.iconDataUrl} alt="" className="w-4 h-4 object-contain shrink-0" />
+                    ) : (
+                      <Rocket size={13} className="text-sky-200 shrink-0" />
+                    )}
                     <span className="truncate font-medium">{appItem.name}</span>
                   </span>
                   <span className="text-[10px] text-white/50 shrink-0">{appItem.category}</span>
@@ -187,7 +253,7 @@ export const SearchBarWidget: React.FC = () => {
                 <button
                   key={doc.id}
                   onMouseDown={() => {
-                    window.electronAPI?.launchSystemTarget(doc.path);
+                    launchExternalApp(doc.name, doc.path);
                     setQuery('');
                     setFocused(false);
                   }}
@@ -272,6 +338,7 @@ export const SearchBarWidget: React.FC = () => {
       <div className="w-[370px] max-w-[88vw] flex items-center gap-2.5 px-4 py-2.5 rounded-full pill-glass">
         <Search size={14} className="text-white/65 shrink-0" />
         <input
+          ref={inputRef}
           type="text"
           value={query}
           onFocus={handleFocus}

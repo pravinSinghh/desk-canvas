@@ -52,12 +52,18 @@ export interface WidgetLayout {
   quote: WidgetPosition;
   focus: WidgetPosition;
   search: WidgetPosition;
+  taskbar: WidgetPosition;
 }
 
 export interface CustomFontEntry {
   name: string;
   dataUrl: string;
   fileName: string;
+}
+
+export interface PinnedTaskbarApp {
+  name: string;
+  path: string;
 }
 
 export interface AppSettings {
@@ -74,6 +80,10 @@ export interface AppSettings {
   fontWeight: number;
   customFonts: CustomFontEntry[];
   desktopMode: 'background' | 'workerw' | 'floating';
+  taskbarMode: 'auto' | 'compact' | 'full' | 'hidden';
+  hideWindowsTaskbar: boolean;
+  nightLight: boolean;
+  focusAssist: boolean;
   enableDrag: boolean;
   ghostLineHover: boolean;
   snapToGrid: boolean;
@@ -82,11 +92,16 @@ export interface AppSettings {
   edgeDocking: boolean;
   pauseFullscreen: boolean;
   batterySaver: boolean;
+  openAtLogin: boolean;
+  smoothAppTransitions: boolean;
+  dimBehindExternalApps: boolean;
   targetEnvironment: 'home' | 'lock';
   lockScreenSync: boolean;
   weatherText: string;
   musicTrackTitle: string;
   musicTrackPath?: string;
+  systemMediaSync: boolean;
+  pinnedTaskbarApps: PinnedTaskbarApp[];
   soundEffects: boolean;
 }
 
@@ -95,12 +110,72 @@ export interface SystemAppEntry {
   name: string;
   path: string;
   category: 'Installed App' | 'Desktop Item' | 'Document' | 'System Tool';
+  iconDataUrl?: string;
 }
 
 export interface RunningWindowItem {
   hwnd: number;
   pid: number;
   title: string;
+  exePath?: string;
+  iconDataUrl?: string;
+  isMinimized: boolean;
+  isMaximized: boolean;
+  isActive: boolean;
+}
+
+export interface MediaSessionSummary {
+  index: number;
+  source: string;
+  rawSource: string;
+  title: string;
+  artist: string;
+  status: string;
+}
+
+export interface SystemMediaState {
+  available: boolean;
+  source: string;
+  title: string;
+  artist: string;
+  album: string;
+  status: string;
+  position: number;
+  duration: number;
+  thumbnailDataUrl?: string;
+  sessions: MediaSessionSummary[];
+}
+
+export interface QuickSystemStatus {
+  wifiSsid: string;
+  wifiConnected: boolean;
+  bluetoothDevice: string;
+  bluetoothOn: boolean;
+  brightness: number;
+  brightnessSupported: boolean;
+  volume: number;
+  muted: boolean;
+  inputLang: string;
+  inputRegion: string;
+}
+
+export interface DisplayTaskbarInfo {
+  taskbarEdge: 'bottom' | 'top' | 'left' | 'right' | 'none';
+  taskbarAutoHidden: boolean;
+}
+
+export type CanvasAppId = 'calculator' | 'notepad' | 'files';
+
+export interface LaunchingAppBanner {
+  name: string;
+  iconDataUrl?: string;
+  actionLabel: string;
+}
+
+export interface DirectoryEntryItem {
+  name: string;
+  path: string;
+  isDir: boolean;
 }
 
 export interface ContextMenuState {

@@ -16,6 +16,7 @@
     "noUnusedParameters": false,
     "noImplicitReturns": false,
     "baseUrl": ".",
+    "typeRoots": ["./node_modules/@types"],
     "paths": {
       "@/*": ["src/renderer/src/*"]
     }

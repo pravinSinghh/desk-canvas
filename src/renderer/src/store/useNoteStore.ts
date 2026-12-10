@@ -10,7 +10,13 @@ import {
   StudioSidebar,
   CustomFontEntry,
   SystemAppEntry,
-  RunningWindowItem
+  RunningWindowItem,
+  DisplayTaskbarInfo,
+  CanvasAppId,
+  LaunchingAppBanner,
+  DirectoryEntryItem,
+  SystemMediaState,
+  QuickSystemStatus
 } from '../types';
 
 declare global {
@@ -18,13 +24,43 @@ declare global {
     electronAPI?: {
       getWorkspace: () => Promise<any>;
       saveWorkspace: (workspace: any) => Promise<boolean>;
+      restoreBackup: () => Promise<any>;
       setDesktopMode: (mode: 'background' | 'workerw' | 'floating') => Promise<boolean>;
       attachWorkerW: () => Promise<boolean>;
       detachWorkerW: () => Promise<boolean>;
       getSystemApps: () => Promise<SystemAppEntry[]>;
+      getAppIcon: (targetPath: string) => Promise<string | undefined>;
+      listUserDirectory: (dirPath?: string) => Promise<{
+        currentPath: string;
+        folders: { name: string; path: string }[];
+        entries: DirectoryEntryItem[];
+      }>;
       getRunningWindows: () => Promise<RunningWindowItem[]>;
+      getSystemMedia: () => Promise<SystemMediaState>;
+      sendMediaCommand: (action: 'TOGGLE' | 'NEXT' | 'PREV') => Promise<SystemMediaState>;
+      selectMediaSource: (rawSource: string) => Promise<SystemMediaState>;
+      getQuickSystemStatus: (refresh?: boolean) => Promise<QuickSystemStatus>;
+      setSystemVolume: (percent: number) => Promise<QuickSystemStatus>;
+      toggleSystemMute: () => Promise<QuickSystemStatus>;
+      setSystemBrightness: (percent: number) => Promise<QuickSystemStatus>;
+      setTaskbarPopupOpen: (open: boolean, popupHeight?: number) => void;
+      requestOpenStudio: () => void;
+      requestAddNote: () => void;
+      getWindowPreview: (hwnd: number, title: string) => Promise<string | null>;
       launchSystemTarget: (targetPath: string) => Promise<boolean>;
       focusRunningWindow: (hwnd: number) => Promise<boolean>;
+      minimizeRunningWindow: (hwnd: number) => Promise<boolean>;
+      maximizeRunningWindow: (hwnd: number) => Promise<boolean>;
+      closeRunningWindow: (hwnd: number) => Promise<boolean>;
+      minimizeAllWindows: () => Promise<number[]>;
+      restoreWindows: (hwnds: number[]) => Promise<boolean>;
+      setOpenAtLogin: (enabled: boolean) => Promise<boolean>;
+      setIgnoreMouseEvents: (ignore: boolean, forward?: boolean) => void;
+      getDiagnostics: () => Promise<any>;
+      getDisplayInfo: () => Promise<DisplayTaskbarInfo>;
+      clearCaches: () => Promise<boolean>;
+      checkUpdates: () => Promise<any>;
+      notifySystem: (title: string, body: string) => Promise<boolean>;
       exportNotes: (format: 'markdown' | 'txt' | 'json') => Promise<boolean>;
       openFileDialog: (kind?: 'media' | 'font' | 'audio') => Promise<string | null>;
       loadCustomFontFile: () => Promise<CustomFontEntry | null>;
@@ -32,6 +68,14 @@ declare global {
       minimizeWindow: () => void;
       toggleMaximize: () => void;
       closeApp: () => void;
+      onOpenStudio?: (cb: () => void) => () => void;
+      onWallpaperPaused?: (cb: (paused: boolean) => void) => () => void;
+      onThemeChanged?: (cb: (isDark: boolean) => void) => () => void;
+      onPowerChanged?: (cb: (onBattery: boolean) => void) => () => void;
+      onDisplayInfoChanged?: (cb: (info: DisplayTaskbarInfo) => void) => () => void;
+      onWindowFocusChanged?: (cb: (focused: boolean) => void) => () => void;
+      onWorkspaceUpdated?: (cb: (ws: any) => void) => () => void;
+      onTriggerAddNote?: (cb: () => void) => () => void;
     };
   }
 }
@@ -51,6 +95,7 @@ interface NoteState {
 
   activeNoteId: string | null;
   studioOpen: boolean;
+  appsMenuOpen: boolean;
   studioTab: StudioTab;
   studioSidebar: StudioSidebar;
   dragModeActive: boolean;
@@ -58,9 +103,31 @@ interface NoteState {
   contextMenu: ContextMenuState;
   systemApps: SystemAppEntry[];
   runningWindows: RunningWindowItem[];
+  wallpaperPaused: boolean;
+  onBatteryPower: boolean;
+  osDarkTheme: boolean;
+  canvasWindowFocused: boolean;
+  displayInfo: DisplayTaskbarInfo;
+  launchingApp: LaunchingAppBanner | null;
+  openCanvasApps: CanvasAppId[];
+  searchFocusTick: number;
 
   loadInitialData: () => Promise<void>;
+  applyWorkspaceSnapshot: (data: any) => void;
+  restoreFromBackup: () => Promise<boolean>;
   refreshSystemItems: () => Promise<void>;
+  launchExternalApp: (name: string, targetPath: string, iconDataUrl?: string) => Promise<void>;
+  focusExternalWindow: (title: string, hwnd: number) => Promise<void>;
+  openCanvasApp: (id: CanvasAppId) => void;
+  closeCanvasApp: (id: CanvasAppId) => void;
+  pinTaskbarApp: (name: string, path: string) => void;
+  unpinTaskbarApp: (path: string) => void;
+  setWallpaperPaused: (paused: boolean) => void;
+  setOnBatteryPower: (onBattery: boolean) => void;
+  setOsDarkTheme: (isDark: boolean) => void;
+  setCanvasWindowFocused: (focused: boolean) => void;
+  setDisplayInfo: (info: DisplayTaskbarInfo) => void;
+  triggerSearchFocus: () => void;
   persistWorkspace: () => void;
 
   addNote: (x?: number, y?: number) => void;
@@ -70,6 +137,7 @@ interface NoteState {
   setActiveNote: (id: string | null) => void;
 
   setStudioOpen: (open: boolean, tab?: StudioTab, sidebar?: StudioSidebar) => void;
+  setAppsMenuOpen: (open: boolean) => void;
   setStudioNav: (tab: StudioTab, sidebar: StudioSidebar) => void;
   updateSettings: (newSettings: Partial<AppSettings>) => void;
   addCustomFont: (font: CustomFontEntry) => void;
@@ -155,7 +223,7 @@ const DEFAULT_DAILY_FOCUS: DailyFocusData = {
     'Remember: toggle click-through when mouse idle',
     'Snap margin: 16px'
   ],
-  tags: '#dev #aesthetic · Press Alt to rearrange'
+  tags: '#dev #aesthetic · Ctrl+Shift+D to rearrange'
 };
 
 const DEFAULT_QUOTES: QuoteItem[] = [
@@ -179,13 +247,24 @@ const DEFAULT_QUOTES: QuoteItem[] = [
   }
 ];
 
-export const DEFAULT_WIDGETS: WidgetLayout = {
-  music: { x: 24, y: 24, visible: true },
-  clock: { x: 0, y: 92, visible: true },
-  quote: { x: 220, y: 420, visible: true },
-  focus: { x: 0, y: 175, visible: true },
-  search: { x: 0, y: 0, visible: true }
+export const getResponsiveDefaultWidgets = (): WidgetLayout => {
+  const h = typeof window !== 'undefined' ? window.innerHeight : 900;
+  const w = typeof window !== 'undefined' ? window.innerWidth : 1440;
+  return {
+    music: { x: 24, y: 24, visible: true },
+    clock: { x: 0, y: Math.max(56, Math.round(h * 0.1)), visible: true },
+    quote: {
+      x: Math.max(48, Math.round(w * 0.14)),
+      y: Math.max(260, Math.round(h * 0.48)),
+      visible: true
+    },
+    focus: { x: 0, y: Math.max(110, Math.round(h * 0.19)), visible: true },
+    search: { x: 0, y: 0, visible: true },
+    taskbar: { x: 0, y: 0, visible: true }
+  };
 };
+
+export const DEFAULT_WIDGETS: WidgetLayout = getResponsiveDefaultWidgets();
 
 const DEFAULT_SETTINGS: AppSettings = {
   wallpaperPreset: 'twilight',
@@ -199,6 +278,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   fontWeight: 400,
   customFonts: [],
   desktopMode: 'background',
+  taskbarMode: 'auto',
+  hideWindowsTaskbar: true,
+  nightLight: false,
+  focusAssist: false,
   enableDrag: true,
   ghostLineHover: false,
   snapToGrid: true,
@@ -207,10 +290,15 @@ const DEFAULT_SETTINGS: AppSettings = {
   edgeDocking: true,
   pauseFullscreen: true,
   batterySaver: false,
+  openAtLogin: false,
+  smoothAppTransitions: true,
+  dimBehindExternalApps: true,
   targetEnvironment: 'home',
   lockScreenSync: true,
   weatherText: '18°C Clear · Sunset 18:42',
   musicTrackTitle: 'Sunset Chill — Lofi Sessions',
+  systemMediaSync: true,
+  pinnedTaskbarApps: [],
   soundEffects: true
 };
 
@@ -230,6 +318,18 @@ async function registerFontFaces(customFonts: CustomFontEntry[]) {
   }
 }
 
+let persistDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushWorkspaceSave(state: NoteState) {
+  const { notes, settings, dailyFocus, quotes, activeQuoteIndex, widgets } = state;
+  const payload = { notes, settings, dailyFocus, quotes, activeQuoteIndex, widgets };
+  if (window.electronAPI) {
+    window.electronAPI.saveWorkspace(payload);
+  } else {
+    localStorage.setItem('desk_canvas_workspace_v2', JSON.stringify(payload));
+  }
+}
+
 export const useNoteStore = create<NoteState>((set, get) => ({
   notes: DEFAULT_NOTES,
   settings: DEFAULT_SETTINGS,
@@ -240,6 +340,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
   activeNoteId: null,
   studioOpen: false,
+  appsMenuOpen: false,
   studioTab: 'canvas',
   studioSidebar: 'my-canvas',
   dragModeActive: false,
@@ -247,6 +348,100 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   contextMenu: { visible: false, x: 0, y: 0, targetNoteId: null },
   systemApps: [],
   runningWindows: [],
+  wallpaperPaused: false,
+  onBatteryPower: false,
+  osDarkTheme: true,
+  canvasWindowFocused: true,
+  displayInfo: { taskbarEdge: 'bottom', taskbarAutoHidden: false },
+  launchingApp: null,
+  openCanvasApps: [],
+  searchFocusTick: 0,
+
+  setWallpaperPaused: wallpaperPaused => set({ wallpaperPaused }),
+  setOnBatteryPower: onBatteryPower => set({ onBatteryPower }),
+  setOsDarkTheme: osDarkTheme => set({ osDarkTheme }),
+  setCanvasWindowFocused: canvasWindowFocused => set({ canvasWindowFocused }),
+  setDisplayInfo: displayInfo => set({ displayInfo }),
+  triggerSearchFocus: () => set(state => ({ searchFocusTick: state.searchFocusTick + 1 })),
+
+  openCanvasApp: id =>
+    set(state => ({
+      appsMenuOpen: false,
+      openCanvasApps: state.openCanvasApps.includes(id)
+        ? [...state.openCanvasApps.filter(x => x !== id), id]
+        : [...state.openCanvasApps, id]
+    })),
+
+  closeCanvasApp: id =>
+    set(state => ({
+      openCanvasApps: state.openCanvasApps.filter(x => x !== id)
+    })),
+
+  pinTaskbarApp: (name, targetPath) => {
+    const existing = get().settings.pinnedTaskbarApps || [];
+    if (existing.some(p => p.path.toLowerCase() === targetPath.toLowerCase())) return;
+    get().updateSettings({ pinnedTaskbarApps: [...existing, { name, path: targetPath }] });
+  },
+
+  unpinTaskbarApp: targetPath => {
+    const existing = get().settings.pinnedTaskbarApps || [];
+    get().updateSettings({
+      pinnedTaskbarApps: existing.filter(p => p.path.toLowerCase() !== targetPath.toLowerCase())
+    });
+  },
+
+  launchExternalApp: async (name, targetPath, iconDataUrl) => {
+    const smooth = get().settings.smoothAppTransitions;
+    if (smooth) {
+      set({ launchingApp: { name, iconDataUrl, actionLabel: 'Opening through DeskCanvas' } });
+      await new Promise(r => setTimeout(r, 220));
+    }
+    await window.electronAPI?.launchSystemTarget(targetPath);
+    setTimeout(() => {
+      set({ launchingApp: null });
+      get().refreshSystemItems();
+    }, smooth ? 650 : 250);
+  },
+
+  focusExternalWindow: async (title, hwnd) => {
+    const smooth = get().settings.smoothAppTransitions;
+    if (smooth) {
+      set({ launchingApp: { name: title, actionLabel: 'Switching workspace window' } });
+      await new Promise(r => setTimeout(r, 150));
+    }
+    await window.electronAPI?.focusRunningWindow(hwnd);
+    if (smooth) {
+      setTimeout(() => set({ launchingApp: null }), 450);
+    }
+  },
+
+  applyWorkspaceSnapshot: data => {
+    if (!data || typeof data !== 'object') return;
+    set({
+      notes: Array.isArray(data.notes) ? data.notes : DEFAULT_NOTES,
+      settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) },
+      dailyFocus: { ...DEFAULT_DAILY_FOCUS, ...(data.dailyFocus || {}) },
+      quotes:
+        Array.isArray(data.quotes) && data.quotes.length > 0 ? data.quotes : DEFAULT_QUOTES,
+      activeQuoteIndex: typeof data.activeQuoteIndex === 'number' ? data.activeQuoteIndex : 0,
+      widgets: { ...DEFAULT_WIDGETS, ...(data.widgets || {}) }
+    });
+  },
+
+  restoreFromBackup: async () => {
+    if (!window.electronAPI) return false;
+    const restored = await window.electronAPI.restoreBackup();
+    if (!restored) return false;
+    set({
+      notes: Array.isArray(restored.notes) ? restored.notes : DEFAULT_NOTES,
+      settings: { ...DEFAULT_SETTINGS, ...(restored.settings || {}) },
+      dailyFocus: { ...DEFAULT_DAILY_FOCUS, ...(restored.dailyFocus || {}) },
+      quotes: Array.isArray(restored.quotes) && restored.quotes.length > 0 ? restored.quotes : DEFAULT_QUOTES,
+      activeQuoteIndex: typeof restored.activeQuoteIndex === 'number' ? restored.activeQuoteIndex : 0,
+      widgets: { ...DEFAULT_WIDGETS, ...(restored.widgets || {}) }
+    });
+    return true;
+  },
 
   refreshSystemItems: async () => {
     if (!window.electronAPI) return;
@@ -265,13 +460,11 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   },
 
   persistWorkspace: () => {
-    const { notes, settings, dailyFocus, quotes, activeQuoteIndex, widgets } = get();
-    const payload = { notes, settings, dailyFocus, quotes, activeQuoteIndex, widgets };
-    if (window.electronAPI) {
-      window.electronAPI.saveWorkspace(payload);
-    } else {
-      localStorage.setItem('desk_canvas_workspace_v2', JSON.stringify(payload));
+    if (persistDebounceTimer) {
+      clearTimeout(persistDebounceTimer);
+      persistDebounceTimer = null;
     }
+    flushWorkspaceSave(get());
   },
 
   loadInitialData: async () => {
@@ -279,6 +472,10 @@ export const useNoteStore = create<NoteState>((set, get) => ({
     if (window.electronAPI) {
       try {
         data = await window.electronAPI.getWorkspace();
+        if (window.electronAPI.getDisplayInfo) {
+          const info = await window.electronAPI.getDisplayInfo();
+          if (info) set({ displayInfo: info });
+        }
       } catch (err) {
         console.error('Failed loading workspace from Electron:', err);
       }
@@ -331,7 +528,11 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   updateNote: (id, updates) => {
     const updated = get().notes.map(n => (n.id === id ? { ...n, ...updates, updatedAt: Date.now() } : n));
     set({ notes: updated });
-    get().persistWorkspace();
+    if (persistDebounceTimer) clearTimeout(persistDebounceTimer);
+    persistDebounceTimer = setTimeout(() => {
+      persistDebounceTimer = null;
+      flushWorkspaceSave(get());
+    }, 160);
   },
 
   deleteNote: id => {
@@ -361,9 +562,12 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   setStudioOpen: (open, tab, sidebar) =>
     set(state => ({
       studioOpen: open,
+      appsMenuOpen: open ? false : state.appsMenuOpen,
       studioTab: tab || state.studioTab,
       studioSidebar: sidebar || state.studioSidebar
     })),
+
+  setAppsMenuOpen: appsMenuOpen => set({ appsMenuOpen }),
 
   setStudioNav: (tab, sidebar) => set({ studioTab: tab, studioSidebar: sidebar }),
 
@@ -391,7 +595,11 @@ export const useNoteStore = create<NoteState>((set, get) => ({
         [key]: { ...current[key], x, y }
       }
     });
-    get().persistWorkspace();
+    if (persistDebounceTimer) clearTimeout(persistDebounceTimer);
+    persistDebounceTimer = setTimeout(() => {
+      persistDebounceTimer = null;
+      flushWorkspaceSave(get());
+    }, 160);
   },
 
   toggleWidgetVisibility: key => {
@@ -406,7 +614,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
   },
 
   resetWidgetLayout: () => {
-    set({ widgets: DEFAULT_WIDGETS });
+    set({ widgets: getResponsiveDefaultWidgets() });
     get().persistWorkspace();
   },
 

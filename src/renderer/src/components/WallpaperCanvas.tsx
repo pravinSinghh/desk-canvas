@@ -7,14 +7,35 @@ import { initAuroraMesh } from '../wallpapers/AuroraMesh';
 import { initSynthwaveHorizon } from '../wallpapers/SynthwaveHorizon';
 import { initZenClock } from '../wallpapers/ZenClock';
 
+function toSafeMediaUrl(filePath?: string): string | undefined {
+  if (!filePath) return undefined;
+  return `deskmedia://local?file=${encodeURIComponent(filePath)}`;
+}
+
+function isSafeHttpUrl(url?: string): boolean {
+  if (!url) return false;
+  return /^https?:\/\//i.test(url.trim());
+}
+
 export const WallpaperCanvas: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const settings = useNoteStore(s => s.settings);
+  const wallpaperPaused = useNoteStore(s => s.wallpaperPaused);
+  const onBatteryPower = useNoteStore(s => s.onBatteryPower);
+
+  const effectiveBatterySaver = settings.batterySaver && onBatteryPower;
+
+  useEffect(() => {
+    if (videoRef.current) {
+      if (wallpaperPaused) videoRef.current.pause();
+      else videoRef.current.play().catch(() => {});
+    }
+  }, [wallpaperPaused]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || wallpaperPaused) return;
 
     let cleanup: (() => void) | undefined;
 
@@ -22,7 +43,7 @@ export const WallpaperCanvas: React.FC = () => {
       case 'twilight':
         cleanup = initTwilightHorizon(canvas, {
           speed: settings.wallpaperSpeed,
-          batterySaver: settings.batterySaver
+          batterySaver: effectiveBatterySaver
         });
         break;
       case 'nebula':
@@ -55,27 +76,32 @@ export const WallpaperCanvas: React.FC = () => {
     settings.wallpaperSpeed,
     settings.particleDensity,
     settings.activeFont,
-    settings.batterySaver
+    effectiveBatterySaver,
+    wallpaperPaused
   ]);
+
+  const videoSrc = toSafeMediaUrl(settings.wallpaperVideoPath);
+  const safeCustomUrl = isSafeHttpUrl(settings.wallpaperCustomUrl) ? settings.wallpaperCustomUrl : undefined;
 
   return (
     <div
       className="fixed inset-0 pointer-events-none z-0 overflow-hidden"
       style={{ opacity: settings.wallpaperOpacity }}
     >
-      {settings.wallpaperPreset === 'video' && settings.wallpaperVideoPath ? (
+      {settings.wallpaperPreset === 'video' && videoSrc ? (
         <video
           ref={videoRef}
-          src={settings.wallpaperVideoPath}
+          src={videoSrc}
           autoPlay
           loop
           muted
           playsInline
           className="w-full h-full object-cover"
         />
-      ) : settings.wallpaperPreset === 'custom_url' && settings.wallpaperCustomUrl ? (
+      ) : settings.wallpaperPreset === 'custom_url' && safeCustomUrl ? (
         <iframe
-          src={settings.wallpaperCustomUrl}
+          src={safeCustomUrl}
+          sandbox="allow-scripts allow-same-origin"
           className="w-full h-full border-0 pointer-events-auto"
           title="Custom Live Wallpaper Shader"
         />

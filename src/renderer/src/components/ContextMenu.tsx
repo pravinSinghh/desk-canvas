@@ -12,8 +12,8 @@ import {
   Copy,
   Move,
   Type,
-  Maximize2,
-  RotateCcw
+  RotateCcw,
+  Power
 } from 'lucide-react';
 
 export const ContextMenu: React.FC = () => {
@@ -51,8 +51,8 @@ export const ContextMenu: React.FC = () => {
     : null;
 
   // Keep menu inside viewport
-  const menuX = Math.min(contextMenu.x, window.innerWidth - 250);
-  const menuY = Math.min(contextMenu.y, window.innerHeight - 360);
+  const menuX = Math.max(12, Math.min(contextMenu.x, window.innerWidth - 250));
+  const menuY = Math.max(12, Math.min(contextMenu.y, window.innerHeight - 360));
 
   const closeMenu = () => setContextMenu({ ...contextMenu, visible: false });
 
@@ -262,6 +262,16 @@ export const ContextMenu: React.FC = () => {
             className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-white/15 transition-colors text-left font-medium"
           >
             <Settings size={13} className="text-white/90" /> Open Studio v2.0
+          </button>
+
+          <button
+            onClick={() => {
+              closeMenu();
+              window.electronAPI?.closeApp();
+            }}
+            className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-rose-500/25 text-rose-200 transition-colors text-left"
+          >
+            <Power size={13} /> Exit DeskCanvas
           </button>
         </div>
       )}
